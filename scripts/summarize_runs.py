@@ -28,14 +28,17 @@ def summarize(directories):
     cumulative_shots = 0
     for batch in zip(*runs, strict=True):
         baseline = batch[0]
+        warmup_circuits = baseline.get("warmup_circuits", 0)
         for record in batch:
             if any(record[key] != baseline[key] for key in ("shots_per_circuit", "circuit_length", "subspace_limit")):
                 raise ValueError("Configurations differ across runs")
             if len(record["samples"]) != len(baseline["samples"]):
                 raise ValueError("Batch sizes differ across runs")
+            if record.get("warmup_circuits", 0) != warmup_circuits:
+                raise ValueError("Warmup batch sizes differ across runs")
             if not math.isclose(record["casci_energy"], baseline["casci_energy"], abs_tol=1e-8, rel_tol=0):
                 raise ValueError("CASCI reference energies differ across runs")
-        cumulative_shots += baseline["shots_per_circuit"] * len(baseline["samples"])
+        cumulative_shots += baseline["shots_per_circuit"] * (len(baseline["samples"]) + warmup_circuits)
         row = {"iteration": baseline["iteration"], "total_shots_per_run": cumulative_shots}
         for name in ("circuit", "local", "global"):
             errors = [record["best"][name]["energy"] - record["casci_energy"] for record in batch]

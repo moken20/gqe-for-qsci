@@ -40,8 +40,11 @@ class TrainPipeline(pl.LightningModule):
         self.best_local_refined: QSCISampleResult | None = None
         self.best_global_refined: QSCISampleResult | None = None
         self.buffer = ReplayBuffer(size=config.trainer.buffer_size)
-        self.reproduction = config.get("reproduction", {}).get("enabled", False)
+        reproduction = config.get("reproduction", {})
+        self.reproduction = reproduction.get("enabled", False)
+        self.separate_warmup = self.reproduction and not reproduction.get("reuse_warmup_rollout", True)
         self.pending_rollout = None
+        self.warmup_circuits = 0
         self.iteration_result = None
         self.transfer_origin = None
         if self.reproduction and (self.warmup_size != self.num_samples or self.buffer.size != self.num_samples):
@@ -52,8 +55,12 @@ class TrainPipeline(pl.LightningModule):
         run.define_metric("epoch")
         run.define_metric("*", step_metric="epoch")
         while len(self.buffer) < self.warmup_size:
-            warmup_result = self.collect_rollout(log=False)
-            if self.reproduction:
+            warmup_result = self.collect_rollout(log=False, advance_temperature=not self.separate_warmup)
+            if self.separate_warmup:
+                # The first epoch replaces this whole batch, but the samples
+                # still contribute to refinement, best-so-far and shot cost.
+                self.warmup_circuits += len(warmup_result.samples)
+            elif self.reproduction:
                 self.pending_rollout = warmup_result
         super().on_fit_start()
 
@@ -82,10 +89,12 @@ class TrainPipeline(pl.LightningModule):
                     "global": self.best_global_refined,
                 },
                 self.metric_logger.reference_energies["R-CASCI"],
+                warmup_circuits=self.warmup_circuits,
             )
+            self.warmup_circuits = 0
         super().on_train_epoch_end()
 
-    def collect_rollout(self, log=False):
+    def collect_rollout(self, log=False, *, advance_temperature=True):
         inverse_temperature = self.scheduler.get_inverse_temperature()
         state = {
             "idx": torch.zeros(
@@ -118,7 +127,8 @@ class TrainPipeline(pl.LightningModule):
             if self.best_global_refined is None or qsci_result.global_refined.energy < self.best_global_refined.energy:
                 self.best_global_refined = qsci_result.global_refined
 
-        self.scheduler.update(energies=energies)
+        if advance_temperature:
+            self.scheduler.update(energies=energies)
         return qsci_result
 
 

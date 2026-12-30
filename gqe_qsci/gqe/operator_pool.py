@@ -7,6 +7,7 @@ from tequila.circuit import QCircuit
 from tequila.quantumchemistry.chemistry_tools import ClosedShellAmplitudes
 
 from gqe_qsci.molecule import PySCFMolecule
+from gqe_qsci.gqe.pool_spec import token_key
 from gqe_qsci.gqe.utils import convert_pauli_to_cudaq_spin, get_pauli_evolution_gate_count
 
 
@@ -92,8 +93,12 @@ class UCCSDBasedPool(OperatorPool, ABC):
                         indices[idx_bbbb] = anglex
         return indices
 
-    def iter_excitation_circuits(self, threshold: float):
+    def iter_excitation_circuits(self, threshold: float, force_include=()):
         screened_indices = self.generate_excitations(threshold=threshold)
+        if force_include:
+            all_indices = self.generate_excitations(threshold=0.0)
+            for excitation in force_include:
+                screened_indices.setdefault(excitation, all_indices.get(excitation, 0.0))
         geometry_lines = [f"{atom_type} {coords[0]} {coords[1]} {coords[2]}" for atom_type, coords in self.molecule.geometry]
         geometry_str = "\n".join(geometry_lines)
         tq_molecule = tq.Molecule(
@@ -119,20 +124,37 @@ class PauliEvolutionPool(UCCSDBasedPool):
         remove_z_ladder: bool = False,
         only_use_first_pauli: bool = False,
         source_tokens: list[dict] | None = None,
+        resume_tokens: list[dict] | None = None,
     ):
         super().__init__(
             molecule, params, threshold=threshold, remove_z_ladder=remove_z_ladder,
             only_use_first_pauli=only_use_first_pauli, source_tokens=source_tokens,
+            resume_tokens=resume_tokens,
         )
     
     def get_vocab_size(self):
         return len(self.pool)
     
-    def build_operator_pool(self, threshold, remove_z_ladder=False, only_use_first_pauli=False, source_tokens=None):
+    def build_operator_pool(self, threshold, remove_z_ladder=False, only_use_first_pauli=False,
+                            source_tokens=None, resume_tokens=None):
+        identity = {"excitation": None, "pauli": "", "parameter": None, "angle": 1.0}
+        if resume_tokens is not None:
+            if source_tokens is not None:
+                raise ValueError("Cannot expand a source vocabulary while resuming")
+            self._validate_tokens(resume_tokens, identity)
+            # Resume the saved circuit semantics, including checkpoints from
+            # before the target-side angle rule was restored.
+            return self._build_from_tokens(resume_tokens)
+        force_include = ()
+        if source_tokens is not None:
+            self._validate_tokens(source_tokens, identity)
+            force_include = tuple(dict.fromkeys(tuple(token["excitation"]) for token in source_tokens[1:]))
         seen = set()
-        tokens = [{"excitation": None, "pauli": "", "parameter": None, "angle": 1.0}]
-        for excitation, circuit in self.iter_excitation_circuits(threshold):
+        tokens = [identity]
+        excitation_angles = {}
+        for excitation, circuit in self.iter_excitation_circuits(threshold, force_include):
             for gate in circuit.gates:
+                excitation_angles.setdefault(excitation, float(gate.parameter))
                 for pauli in gate.generator.paulistrings:
                     word = {q: str(symbol).upper() for q, symbol in pauli.items()}
                     if remove_z_ladder:
@@ -153,29 +175,36 @@ class PauliEvolutionPool(UCCSDBasedPool):
                     if only_use_first_pauli:
                         break
         if source_tokens is not None:
-            tokens = self._preserve_source_tokens(tokens, source_tokens)
-        self.tokens = tokens
+            tokens = self._preserve_source_tokens(tokens, source_tokens, excitation_angles)
+        return self._build_from_tokens(tokens)
+
+    def _build_from_tokens(self, tokens):
+        self.tokens = list(tokens)
         return [self.get_identity_operator()] + [
             token["angle"] * cudaq.SpinOperator(convert_pauli_to_cudaq_spin(token["pauli"]))
             for token in tokens[1:]
         ]
 
-    def _preserve_source_tokens(self, tokens, source_tokens):
-        if not source_tokens or source_tokens[0] != tokens[0]:
-            raise ValueError("Source vocabulary must start with the identity token")
-        source_keys = {(token["pauli"], token["parameter"]) for token in source_tokens}
-        if len(source_keys) != len(source_tokens):
-            raise ValueError("Source vocabulary contains duplicate tokens")
-        target_angles = self.generate_excitations(threshold=0.0)
-        shared = [tokens[0]]
-        for token in source_tokens[1:]:
-            parameter = token["parameter"]
-            angle = target_angles.get(tuple(token["excitation"]), 0.0) if parameter is None else parameter
-            shared.append({**token, "angle": float(angle)})
-        return shared + [
-            token for token in tokens
-            if (token["pauli"], token["parameter"]) not in source_keys
-        ]
+    @staticmethod
+    def _validate_tokens(tokens, identity):
+        if not tokens or tokens[0] != identity:
+            raise ValueError("Checkpoint vocabulary must start with the identity token")
+        if len({token_key(token) for token in tokens}) != len(tokens):
+            raise ValueError("Checkpoint vocabulary contains duplicate tokens")
+
+    @staticmethod
+    def _preserve_source_tokens(tokens, source_tokens, excitation_angles):
+        remaining = {token_key(token): token for token in tokens}
+        ordered = []
+        for source in source_tokens:
+            key = token_key(source)
+            target = remaining.pop(key, None)
+            if target is None:
+                parameter = source["parameter"]
+                angle = excitation_angles.get(tuple(source["excitation"]), 0.0) if parameter is None else parameter
+                target = {**source, "angle": float(angle)}
+            ordered.append(target)
+        return ordered + list(remaining.values())
     
     def get_gate_count(self, seq: list[int]) -> Counter:
         counts = Counter()

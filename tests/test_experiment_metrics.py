@@ -5,10 +5,17 @@ import unittest
 
 from gqe_qsci.experiment_metrics import write_iteration_metrics
 from gqe_qsci.qsci.schema import QSCIResult, QSCISampleResult
+from gqe_qsci.wandb_logger import extract_metrics
 from scripts.summarize_runs import summarize
 
 
 class ExperimentMetricsTest(unittest.TestCase):
+    def test_subspace_max_is_largest_sample_not_smallest(self):
+        first = QSCISampleResult((0, 1), -4.1, 9, 6, 4, 3, 5)
+        larger = QSCISampleResult((0, 2), -4.0, 12, 8, 7, 3, 5)
+        result = QSCIResult((first, larger), first, first)
+        self.assertEqual(extract_metrics(result, prefix="GQE-optimized")["GQE-optimized/subspace_dim/max"], 7)
+
     def test_reads_checkpoint_sample_without_rotation_count(self):
         sample = object.__new__(QSCISampleResult)
         sample.__setstate__([(0, 1), -4.0, 3, 3, 3, 4, 6])
@@ -38,6 +45,17 @@ class ExperimentMetricsTest(unittest.TestCase):
             self.assertEqual(final["total_shots_per_run"], 400)
             self.assertAlmostEqual(final["global_mean_error_ha"], 0.45)
             self.assertAlmostEqual(final["global_std_error_ha"], 0.1 / 2**0.5)
+            for directory in directories:
+                # Replace only the first iteration, with one additional warmup batch.
+                config.trainer.seed = int(directory.name[-1])
+                write_iteration_metrics(
+                    directory, 1, config, result,
+                    {"circuit": sample, "local": sample, "global": sample}, -4.5,
+                    warmup_circuits=2,
+                )
+            first, final = summarize(directories)
+            self.assertEqual(first["total_shots_per_run"], 400)
+            self.assertEqual(final["total_shots_per_run"], 600)
             (directories[0] / "iterations" / "000002.json").unlink()
             with self.assertRaisesRegex(ValueError, "missing or extra"):
                 list(summarize(directories))

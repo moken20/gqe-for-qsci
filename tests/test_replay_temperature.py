@@ -4,7 +4,7 @@ import pickle
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
 from omegaconf import OmegaConf
 import torch
@@ -17,6 +17,41 @@ from gqe_qsci.train_pipeline import TrainPipeline
 
 
 class ReplayTemperatureTest(unittest.TestCase):
+    def test_separate_warmup_contributes_to_best_but_not_first_replay_batch(self):
+        factory = Mock(pool_spec=None)
+        factory.create_model.return_value = RotaryTransformerPolicy(
+            4, 2, hidden_size=16, layers=1, attention_heads=2,
+            intermediate_size=32, max_positions=8,
+        )
+        factory.create_temperature_scheduler.return_value = DefaultScheduler(start=0.5, delta=1.5)
+        warmup = SimpleNamespace(energy=-2.0)
+        first = SimpleNamespace(energy=-1.0)
+        factory.create_qsci_pipeline.return_value.process.side_effect = [
+            SimpleNamespace(energies=[best.energy, -0.5], best_sample=best,
+                            local_refined=best, global_refined=best, samples=[best, best])
+            for best in (warmup, first)
+        ]
+        config = OmegaConf.create({
+            "ngates": 2,
+            "reproduction": {"enabled": True, "reuse_warmup_rollout": False},
+            "trainer": {"num_samples": 2, "batch_size": 2, "buffer_size": 2,
+                        "warmup_size": 2, "step_per_epoch": 10},
+        })
+        trainer = TrainPipeline(factory, config)
+        with patch.object(TrainPipeline, "logger", new_callable=PropertyMock):
+            trainer.on_fit_start()
+            self.assertEqual(trainer.scheduler.get_inverse_temperature(), 0.5)
+            self.assertEqual(trainer.warmup_circuits, 2)
+            trainer.on_train_epoch_start()
+        self.assertIs(trainer.best_sample, warmup)
+        self.assertIs(trainer.iteration_result.best_sample, first)
+        self.assertEqual(trainer.scheduler.get_inverse_temperature(), 2.0)
+        batches = list(trainer.train_dataloader())
+        self.assertEqual(len(batches), 10)
+        for batch in batches:
+            self.assertEqual(batch["energy"].tolist(), [-1.0, -0.5])
+            self.assertEqual(batch["inverse_temperature"].tolist(), [0.5, 0.5])
+
     def test_training_uses_each_rollouts_temperature_after_checkpoint_reload(self):
         torch.manual_seed(4)
         model = RotaryTransformerPolicy(

@@ -10,6 +10,9 @@ molecule:
 ngates: 300
 qsci:
   max_dim: 25621
+transfer:
+  initialization: new_virtual_orbital_matching
+  orbital_energy_scale: 0.05
 reproduction:
   enabled: true
   expected_pool_size: 1422

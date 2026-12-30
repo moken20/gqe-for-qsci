@@ -67,8 +67,11 @@ policy from its checkpoint. The checkpoint contains the ordered operator
 vocabulary and the canonical RHF orbital metadata used to interpret it. The
 source and target must have the same molecule, basis, electron count and
 operator-pool settings; the source orbitals must be a prefix of the target
-orbitals. Shared token IDs stay fixed and their rotation angles use the target
-CCSD amplitudes. Use only checkpoints you trust.
+orbitals. Shared token IDs stay fixed. If a shared Pauli word and parameter
+exist in the target pool, the target's excitation and angle are used. Missing
+words retain their source identity with the corresponding target amplitude.
+Resuming a run preserves its saved vocabulary and angles. Use only
+checkpoints you trust.
 
 ```bash
 export WANDB_MODE=offline  # Optional for local logging.
@@ -79,13 +82,17 @@ python train.py experiment=n2_transfer_target exp_tag=n2-transfer sampler.target
 
 `transfer.initialization` affects only new embeddings:
 
-- `new_virtual_orbital_matching` (default): keep the occupied spin orbitals and
-  existing virtual spin orbitals fixed. Weight the allowed substitutions by
-  `softmax(-orbital_energy_mismatch / orbital_energy_scale)`. If no candidates
-  exist, use seeded random initialization and report the fallback count.
+- `new_virtual_orbital_matching` (default, original T2): keep the occupied spin
+  orbitals, existing virtual spin orbitals, operator parameter and number of
+  distinct replaced spatial orbitals fixed. Average the allowed source
+  embeddings with normalized `exp(-orbital_energy_mismatch / orbital_energy_scale)`
+  weights (default scale: `0.05` Ha), then rescale to their weighted average L2
+  norm. Without a match, use the mean source excitation embedding, rescaled to
+  the mean source excitation norm.
 - `ranked_excitation_similarity`: rank excitations with the same rank and spin
   pattern by occupied-orbital overlap and virtual-orbital energy similarity.
-  Mix the top five with a softmax of their scores. If there are no matching
+  Mix the top five with a softmax of their scores (default scale: `1.0` Ha).
+  If there are no matching
   candidates, use the mean of the source excitation embeddings, or random
   initialization if there are no source excitations.
 - `random`: initialize new rows from the model's normal initialization
@@ -120,6 +127,8 @@ For full runs, select a preset with `experiment=...` and use a distinct
   `(10e,10o) → (10e,12o)`, determinant caps `2647 → 25621`.
 - `h10_transfer_source` / `h10_transfer_target`: STO-6G pyramid at 1.5 Å,
   `(10e,8o) → (10e,10o)`, determinant caps `693 → 11000`.
+  Both transfer target presets explicitly select `new_virtual_orbital_matching`
+  with an orbital energy scale of `0.05` Ha (original T2).
 - `n2_optimization`: STO-3G at 2.5 Å, 10 operators, 170 determinants.
 - `n2_efficiency`: 140 operators and no effective determinant cap for the
   16-qubit spin sector. Override `molecule.geometry.bond_length` with `1.1`,
@@ -133,11 +142,15 @@ For full runs, select a preset with `experiment=...` and use a distinct
 - `n2_batch_size`: set `trainer.num_samples` to a divisor of 1000 and
   `trainer.max_iters` to `1000 / trainer.num_samples`.
 
-The transfer presets use 50 source and 100 target iterations at circuit lengths
-150 and 300. For each of five distinct seeds, train the source once and use
-that checkpoint for all three initializers; run the scratch control with the
-same target settings and seed. The presets use 100,000 shots per circuit and
-30 updates per batch by default. GRPO here includes the top-three weighted NLL
+The H₁₀ transfer presets use 50 source and 300 target iterations with 10
+updates per batch, plus one separate warmup batch per fresh run that is not
+used for policy updates. Including warmup, these consume 51 million and
+301 million shots, respectively. The N₂ presets use 50 source and 100 target
+iterations with 30 updates per batch. Both use circuit lengths 150 and 300
+and 100,000 shots per circuit. For each of five distinct seeds, train the
+source once and use that checkpoint for all three initializers; run the
+scratch control with the same target settings and seed.
+GRPO here includes the top-three weighted NLL
 and asymmetric clipping (`0.2`, `0.28`), unlike the paper's standalone
 symmetric clipped objective. The presets cover the proposed method; they do
 not regenerate the baseline curves or guarantee identical plotted values.
@@ -150,7 +163,7 @@ energies. Aggregate five runs of **one** condition with:
 python scripts/summarize_runs.py outputs/gqe-for-qsci/n2-transfer-seed-* > transfer.csv
 ```
 
-The script reports the mean and sample standard deviation of the best-so-far
+The script counts separately recorded warmup shots and reports the mean and sample standard deviation of the best-so-far
 energy error and flags vocabulary-size mismatches against the preset. The
 transfer reference vocabulary sizes are `720 → 1422` for N₂ and `428 → 1172`
 for H₁₀. The source-minus-target CASCI reference decreases are 33.0 and

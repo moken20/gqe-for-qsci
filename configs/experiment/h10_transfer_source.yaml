@@ -10,6 +10,8 @@ qsci:
   max_dim: 693
 trainer:
   max_iters: 50
+  step_per_epoch: 10
 reproduction:
   enabled: true
   expected_pool_size: 428
+  reuse_warmup_rollout: false

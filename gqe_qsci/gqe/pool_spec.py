@@ -4,6 +4,10 @@ import numpy as np
 POOL_SPEC_VERSION = 1
 
 
+def token_key(token):
+    return token["pauli"], token["parameter"]
+
+
 def describe_orbitals(molecule):
     return {
         "atoms": list(molecule.mol.elements),

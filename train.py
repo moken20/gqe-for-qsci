@@ -10,7 +10,7 @@ from pytorch_lightning.callbacks import ModelCheckpoint
 
 from gqe_qsci.train_pipeline import TrainPipeline
 from gqe_qsci.factory import Factory
-from gqe_qsci.gqe.transfer import initialize_transferred_policy
+from gqe_qsci.gqe.transfer import initialize_transferred_policy, resolve_orbital_energy_scale
 
 torch.load = functools.partial(torch.load, weights_only=False)
 
@@ -77,11 +77,15 @@ def train(cfg):
     resume_path = get_checkpoint_path(cfg)
     transfer = cfg.get("transfer")
     source_path = transfer.source_checkpoint if transfer else None
+    energy_scale = (
+        resolve_orbital_energy_scale(transfer.initialization, transfer.orbital_energy_scale)
+        if source_path and transfer.reuse_weights else None
+    )
     requested_transfer = (
         {
             "checkpoint": hydra.utils.to_absolute_path(source_path),
             "initialization": transfer.initialization if transfer.reuse_weights else None,
-            "orbital_energy_scale": transfer.orbital_energy_scale if transfer.reuse_weights else None,
+            "orbital_energy_scale": energy_scale,
         }
         if source_path else None
     )
@@ -108,9 +112,9 @@ def train(cfg):
         fallback_count = initialize_transferred_policy(
             training.model, source_checkpoint, factory.pool_spec, molecule.hf.mo_energy[molecule.active_indices],
             initialization=transfer.initialization, seed=cfg.trainer.seed,
-            orbital_energy_scale=transfer.orbital_energy_scale,
+            orbital_energy_scale=energy_scale,
         )
-        print(f"Transfer initialized with {transfer.initialization}; random fallbacks: {fallback_count}")
+        print(f"Transfer initialized with {transfer.initialization}; fallback rows: {fallback_count}")
     del source_checkpoint
     if resume_metadata and (
         not hasattr(training.model, "transfer_architecture")

@@ -70,7 +70,7 @@ def _(result: QSCIResult, *, prefix: str = "", ref_energy: dict[str, float] | No
     d[_prefix_key("energy/mean", prefix)] = np.mean(result.energies)
     d[_prefix_key("energy/std", prefix)] = np.std(result.energies)
 
-    d[_prefix_key("subspace_dim/max", prefix)] = min(result.subspace_dim)
+    d[_prefix_key("subspace_dim/max", prefix)] = max(result.subspace_dim)
     d[_prefix_key("cx_count/max", prefix)] = max(result.cx_counts)
     d[_prefix_key("total_gates/max", prefix)] = max(result.total_gates)
     return d

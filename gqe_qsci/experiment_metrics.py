@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 
-def write_iteration_metrics(output, iteration, config, result, best, casci_energy):
+def write_iteration_metrics(output, iteration, config, result, best, casci_energy, *, warmup_circuits=0):
     directory = Path(output) / "iterations"
     directory.mkdir(parents=True, exist_ok=True)
     record = {
@@ -12,6 +12,7 @@ def write_iteration_metrics(output, iteration, config, result, best, casci_energ
         "seed": config.trainer.seed,
         "planned_iterations": config.trainer.max_iters,
         "shots_per_circuit": config.sampler.shots,
+        "warmup_circuits": warmup_circuits,
         "circuit_length": config.ngates,
         "subspace_limit": config.qsci.max_dim,
         "vocabulary_size": config.vocab_size,

@@ -6,6 +6,13 @@ defaults:
 ngates: 300
 qsci:
   max_dim: 11000
+trainer:
+  max_iters: 300
+  step_per_epoch: 10
+transfer:
+  initialization: new_virtual_orbital_matching
+  orbital_energy_scale: 0.05
 reproduction:
   enabled: true
   expected_pool_size: 1172
+  reuse_warmup_rollout: false

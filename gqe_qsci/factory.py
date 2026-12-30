@@ -16,7 +16,7 @@ from omegaconf import OmegaConf
 
 from gqe_qsci.gqe.loss import GRPOLoss, GSPOLoss
 from gqe_qsci.gqe.operator_pool import PauliEvolutionPool, ExcitationPool
-from gqe_qsci.gqe.pool_spec import build_pool_spec, validate_pool_spec, validate_resume_tokens
+from gqe_qsci.gqe.pool_spec import build_pool_spec, validate_pool_spec
 from gqe_qsci.gqe.sampler import Sampler
 from gqe_qsci.qsci.pipeline import QSCIPipeline
 from gqe_qsci.wandb_logger import Logger
@@ -95,10 +95,9 @@ class Factory:
                     threshold=cfg.operator_pool.ccsd_threshold,
                     remove_z_ladder=cfg.operator_pool.remove_z_ladder,
                     only_use_first_pauli=cfg.operator_pool.only_use_first_pauli,
-                    source_tokens=None if previous_spec is None else previous_spec["tokens"],
+                    source_tokens=None if self.source_pool_spec is None else self.source_pool_spec["tokens"],
+                    resume_tokens=None if self.resume_pool_spec is None else self.resume_pool_spec["tokens"],
                 )
-                if self.resume_pool_spec is not None:
-                    validate_resume_tokens(self.resume_pool_spec["tokens"], operator_pool.tokens)
                 self.pool_spec = build_pool_spec(molecule, settings, operator_pool.tokens)
             case "excitation":
                 if self.source_pool_spec is not None or self.resume_pool_spec is not None:
