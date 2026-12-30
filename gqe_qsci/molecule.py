@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import numpy as np
-from pyscf import gto, scf, mcscf, ao2mo, cc, lib
+from pyscf import gto, scf, mcscf, fci, ao2mo, cc, lib
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,21 +90,38 @@ class PySCFMolecule:
     h2_cas = ao2mo.restore(1, h2_cas, self.norb)
     return Hamiltonian(h1=h1_cas, h2=h2_cas, e_core=e_core)
 
+  def _casci_cache_path(self):
+    return self._cache_dir / f"{self._cache_key}_casci_nroots1.npz"
+
   def compute_casci(self):
-    cache_path = self._cache_dir / f"{self._cache_key}_casci.npz"
+    cache_path = self._casci_cache_path()
     if cache_path.exists():
       with np.load(cache_path, allow_pickle=False) as data:
-        return data["energy"]
+        cache_key = data["cache_key"].item()
+        if cache_key == self._cache_key:
+          return float(np.array(data["energy"]).ravel()[0])
 
-    e_fci, _ = self.mc.fcisolver.kernel(
+    fci_solver = fci.direct_spin1.FCI()
+    fci_solver.verbose = 0
+    fci_solver.nroots = 1
+    e_fci, _ = fci_solver.kernel(
       self.cas_hamiltonian.h1,
       self.cas_hamiltonian.h2,
       self.norb,
       self.nelec,
-      ecore=self.cas_hamiltonian.e_core,
+      ecore=float(self.cas_hamiltonian.e_core),
+      max_cycle=10000,
+      max_space=500,
+      tol=1e-12,
     )
-    np.savez(cache_path, energy=e_fci)
-    return e_fci
+    energy = float(np.array(e_fci).ravel()[0])
+    np.savez(
+      cache_path,
+      energy=energy,
+      nroots=1,
+      cache_key=self._cache_key,
+    )
+    return energy
 
   def compute_ccsd(self):
     cache_path = self._cache_dir / f"{self._cache_key}_ccsd.npz"
