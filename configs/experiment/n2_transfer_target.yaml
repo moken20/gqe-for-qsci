@@ -6,7 +6,7 @@ molecule:
   basis: 6-31g
   norbcas: 12
   geometry:
-    bond_length: 1.8
+    bond_length: 2.5
 ngates: 300
 qsci:
   max_dim: 25621
