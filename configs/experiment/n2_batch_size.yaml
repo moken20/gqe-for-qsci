@@ -1,0 +1,10 @@
+# @package _global_
+ngates: 10
+qsci:
+  max_dim: 170
+trainer:
+  batch_size: ${trainer.num_samples}
+  buffer_size: ${trainer.num_samples}
+  warmup_size: ${trainer.num_samples}
+reproduction:
+  enabled: true

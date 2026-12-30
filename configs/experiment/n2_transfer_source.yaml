@@ -1,0 +1,17 @@
+# @package _global_
+defaults:
+  - override /model: rotary_transformer
+
+molecule:
+  basis: 6-31g
+  norbcas: 10
+  geometry:
+    bond_length: 1.8
+ngates: 150
+qsci:
+  max_dim: 2647
+trainer:
+  max_iters: 50
+reproduction:
+  enabled: true
+  expected_pool_size: 720

@@ -1,7 +1,7 @@
 from typing import Sequence, Tuple
 
 import numpy as np
-from scipy.sparse import csr_matrix
+from scipy.sparse import csr_matrix, diags, tril
 from scipy.linalg import eigh as scipy_eigh
 import pyci
 
@@ -106,7 +106,9 @@ class GEVPSolver:
         indices = op.indices()
         indptr = op.indptr()
 
-        H_csr = csr_matrix((data, indices, indptr), shape=op.shape)
+        triangular = tril(csr_matrix((data, indices, indptr), shape=op.shape), format="csr")
+        # PyCI stores only one triangle; projecting it loses off-diagonal terms.
+        H_csr = triangular + triangular.T - diags(triangular.diagonal())
 
         HC = H_csr @ C  # (N, K)
         H = C.conj().T @ HC  # (K, K)

@@ -23,16 +23,7 @@ class SmallConfig(GPT2Config):
         super().__init__(n_layer=6, n_head=6, **kwargs)
 
 
-class GPT2Model(GPT2LMHeadModel, Policy):
-    def __init__(self, small, repetition_penalty, vocab_size, ngates):
-        max_positions = int(ngates) + 1
-        gpt2cfg = GPT2Config(vocab_size=vocab_size, n_positions=max_positions)
-        if small:
-            gpt2cfg = SmallConfig(vocab_size=vocab_size, n_positions=max_positions)
-        self.repetition_penalty = repetition_penalty
-        super().__init__(gpt2cfg)
-        self._tril_cache = {}
-
+class CausalLanguageModelPolicy:
     def log_prob(self, indices, temperature, return_entropy=False):
         """
         Compute next-token log-probabilities (and optionally entropies) under the same
@@ -158,3 +149,11 @@ class GPT2Model(GPT2LMHeadModel, Policy):
         out.index_put_((rows, cols), updated, accumulate=False)
 
         return out.view(B, S, V)
+
+
+class GPT2Model(CausalLanguageModelPolicy, GPT2LMHeadModel, Policy):
+    def __init__(self, small, repetition_penalty, vocab_size, ngates):
+        config_class = SmallConfig if small else GPT2Config
+        super().__init__(config_class(vocab_size=vocab_size, n_positions=int(ngates) + 1))
+        self.repetition_penalty = repetition_penalty
+        self._tril_cache = {}

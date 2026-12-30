@@ -1,0 +1,8 @@
+.git
+.cache
+.pytest_cache
+**/__pycache__
+.venv
+outputs
+main.tex
+main_vs_public_implementation_diff.md

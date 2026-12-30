@@ -1,0 +1,11 @@
+# @package _global_
+defaults:
+  - override /model: rotary_transformer
+  - override /molecule: h10_pyramid
+
+ngates: 300
+qsci:
+  max_dim: 11000
+reproduction:
+  enabled: true
+  expected_pool_size: 1172

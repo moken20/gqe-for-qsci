@@ -52,9 +52,12 @@ class GroupRelativeLoss(Loss):
     
 
 class GRPOLoss(GroupRelativeLoss):
-    """Generalized-RPO / clipped-PPO variant used in the original code."""
-    def __init__(self, clip_low: float = 0.2, clip_high: float = 0.28):
+    """Clipped GRPO with an energy-weighted NLL term for the best circuits."""
+    def __init__(self, clip_low: float = 0.2, clip_high: float = 0.28, nll_topk: int = 3):
         super().__init__(clip_low, clip_high)
+        if nll_topk < 1:
+            raise ValueError("nll_topk must be at least 1")
+        self.nll_topk = nll_topk
 
     def __call__(self, gate_logits, context):
         """
@@ -64,17 +67,22 @@ class GRPOLoss(GroupRelativeLoss):
         """
         self.validate_context(context)
         current_log_probs = gate_logits
+        energies = context["energies"]
 
-        # nagative log likelihood loss
-        win_id = torch.argmin(context["energies"])
-        log_prob_mean_win = torch.mean(current_log_probs[win_id])
-        loss = -log_prob_mean_win
+        k = min(self.nll_topk, energies.numel())
+        if k == 1:
+            # Preserve the legacy first-minimum tie break for top-1.
+            loss = -current_log_probs[energies.argmin()].mean()
+        else:
+            topk = torch.topk(-energies, k=k).indices
+            weights = torch.softmax(-energies[topk], dim=0).detach()
+            loss = -(weights[:, None] * current_log_probs[topk]).mean()
+
+        # A singleton or constant-energy batch has no relative reward signal.
+        if energies.numel() == 1 or torch.std(energies) == 0:
+            return loss
         
-        # If all the generated circuits are identical, we use the inverse log probability as the loss.
-        if torch.std(context["energies"]) == 0:
-            return -log_prob_mean_win
-        
-        advantages = self.calc_advantage(context["energies"])
+        advantages = self.calc_advantage(energies)
         old_log_probs = context["old_log_probs"]
         ratio = torch.exp(current_log_probs - old_log_probs)
         clipped_ratio = torch.clamp(ratio, 1.-self.clip_low, 1.+self.clip_high)

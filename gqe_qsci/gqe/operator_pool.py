@@ -92,17 +92,21 @@ class UCCSDBasedPool(OperatorPool, ABC):
                         indices[idx_bbbb] = anglex
         return indices
 
-    def make_uccsd_ansatz(self, threshold: float):
+    def iter_excitation_circuits(self, threshold: float):
         screened_indices = self.generate_excitations(threshold=threshold)
         geometry_lines = [f"{atom_type} {coords[0]} {coords[1]} {coords[2]}" for atom_type, coords in self.molecule.geometry]
         geometry_str = "\n".join(geometry_lines)
         tq_molecule = tq.Molecule(
             geometry=geometry_str, basis_set=self.molecule.basis, active_orbitals=self.molecule.active_indices, transformation="jordan-wigner"
         )
-        ansatz = QCircuit()
         for idx, angle in screened_indices.items():
             converted = [(idx[2 * i], idx[2 * i + 1]) for i in range(len(idx) // 2)]
-            ansatz += tq_molecule.make_excitation_gate(indices=converted, angle=angle)
+            yield idx, tq_molecule.make_excitation_gate(indices=converted, angle=angle)
+
+    def make_uccsd_ansatz(self, threshold: float):
+        ansatz = QCircuit()
+        for _, circuit in self.iter_excitation_circuits(threshold):
+            ansatz += circuit
         return ansatz
 
 
@@ -114,33 +118,64 @@ class PauliEvolutionPool(UCCSDBasedPool):
         threshold: float =1e-8,
         remove_z_ladder: bool = False,
         only_use_first_pauli: bool = False,
+        source_tokens: list[dict] | None = None,
     ):
-        super().__init__(molecule, params, threshold=threshold, remove_z_ladder=remove_z_ladder, only_use_first_pauli=only_use_first_pauli)
+        super().__init__(
+            molecule, params, threshold=threshold, remove_z_ladder=remove_z_ladder,
+            only_use_first_pauli=only_use_first_pauli, source_tokens=source_tokens,
+        )
     
     def get_vocab_size(self):
         return len(self.pool)
     
-    def build_operator_pool(self, threshold, remove_z_ladder=False, only_use_first_pauli=False):
-        uccsd_ansatz = self.make_uccsd_ansatz(threshold=threshold)
+    def build_operator_pool(self, threshold, remove_z_ladder=False, only_use_first_pauli=False, source_tokens=None):
         seen = set()
-        operator_pool = [self.get_identity_operator()]
-        for g in uccsd_ansatz.gates:
-            coeff = g.parameter
-            for p in g.generator.paulistrings:
-                if remove_z_ladder:
-                    p = {k: v for k, v in p.items() if v.lower() != 'z'}
-                term = convert_pauli_to_cudaq_spin(p)
-                if str(term) in seen:
-                    continue
-                seen.add(str(term))
-                if self.params is None:
-                    operator_pool.append(coeff * cudaq.SpinOperator(term))
-                else:
-                    for p in self.params:
-                        operator_pool.append(p * cudaq.SpinOperator(term))
-                if only_use_first_pauli:
-                    break
-        return operator_pool
+        tokens = [{"excitation": None, "pauli": "", "parameter": None, "angle": 1.0}]
+        for excitation, circuit in self.iter_excitation_circuits(threshold):
+            for gate in circuit.gates:
+                for pauli in gate.generator.paulistrings:
+                    word = {q: str(symbol).upper() for q, symbol in pauli.items()}
+                    if remove_z_ladder:
+                        word = {q: symbol for q, symbol in word.items() if symbol != "Z"}
+                    if not word:
+                        continue
+                    key = "".join(word.get(q, "I") for q in range(max(word) + 1))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    for parameter in [None] if self.params is None else self.params:
+                        tokens.append({
+                            "excitation": list(excitation),
+                            "pauli": key,
+                            "parameter": parameter,
+                            "angle": float(gate.parameter if parameter is None else parameter),
+                        })
+                    if only_use_first_pauli:
+                        break
+        if source_tokens is not None:
+            tokens = self._preserve_source_tokens(tokens, source_tokens)
+        self.tokens = tokens
+        return [self.get_identity_operator()] + [
+            token["angle"] * cudaq.SpinOperator(convert_pauli_to_cudaq_spin(token["pauli"]))
+            for token in tokens[1:]
+        ]
+
+    def _preserve_source_tokens(self, tokens, source_tokens):
+        if not source_tokens or source_tokens[0] != tokens[0]:
+            raise ValueError("Source vocabulary must start with the identity token")
+        source_keys = {(token["pauli"], token["parameter"]) for token in source_tokens}
+        if len(source_keys) != len(source_tokens):
+            raise ValueError("Source vocabulary contains duplicate tokens")
+        target_angles = self.generate_excitations(threshold=0.0)
+        shared = [tokens[0]]
+        for token in source_tokens[1:]:
+            parameter = token["parameter"]
+            angle = target_angles.get(tuple(token["excitation"]), 0.0) if parameter is None else parameter
+            shared.append({**token, "angle": float(angle)})
+        return shared + [
+            token for token in tokens
+            if (token["pauli"], token["parameter"]) not in source_keys
+        ]
     
     def get_gate_count(self, seq: list[int]) -> Counter:
         counts = Counter()

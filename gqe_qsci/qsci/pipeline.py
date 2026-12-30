@@ -76,6 +76,7 @@ class QSCIPipeline:
                     subspace_dim=enlarged_subspace.ndet,
                     cx_count=circuit_gate_numbers.get("cx", 0),
                     total_gates=circuit_gate_numbers.get("total", 0),
+                    rotation_count=circuit_gate_numbers.get("rz", 0),
                 )
             )
         
@@ -96,7 +97,7 @@ class QSCIPipeline:
         global_refined_energy: float | None = None
         if self.global_refined_scistates is None:
             self.global_refined_scistates = local_refined_ci
-            global_refined_result = None
+            global_refined_result = local_refined_result
         else:
             target_sci_states = [self.global_refined_scistates, local_refined_ci]
             global_refined_subspace = self.subspace_refiner.process(target_sci_states, max_dim=self.max_dim)

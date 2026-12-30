@@ -1,0 +1,6 @@
+# @package _global_
+ngates: 140
+qsci:
+  max_dim: 3136
+reproduction:
+  enabled: true

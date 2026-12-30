@@ -17,8 +17,10 @@ import random
 import pytorch_lightning as pl
 
 from gqe_qsci.gqe.buffer import ReplayBuffer, BufferDataset
+from gqe_qsci.gqe.models.rotary import RotaryTransformerPolicy
 from gqe_qsci.qsci.schema import QSCISampleResult
 from gqe_qsci.qsci.pipeline import as_scivector
+from gqe_qsci.experiment_metrics import write_iteration_metrics
 
 
 class TrainPipeline(pl.LightningModule):
@@ -38,17 +40,27 @@ class TrainPipeline(pl.LightningModule):
         self.best_local_refined: QSCISampleResult | None = None
         self.best_global_refined: QSCISampleResult | None = None
         self.buffer = ReplayBuffer(size=config.trainer.buffer_size)
+        self.reproduction = config.get("reproduction", {}).get("enabled", False)
+        self.pending_rollout = None
+        self.iteration_result = None
+        self.transfer_origin = None
+        if self.reproduction and (self.warmup_size != self.num_samples or self.buffer.size != self.num_samples):
+            raise ValueError("Reproduction runs require one batch in warmup and in the replay buffer")
 
     def on_fit_start(self):
         run = self.logger.experiment
         run.define_metric("epoch")
         run.define_metric("*", step_metric="epoch")
         while len(self.buffer) < self.warmup_size:
-            self.collect_rollout(log=False)
+            warmup_result = self.collect_rollout(log=False)
+            if self.reproduction:
+                self.pending_rollout = warmup_result
         super().on_fit_start()
 
     def on_train_epoch_start(self):
-        qsci_result = self.collect_rollout(log=True)
+        qsci_result = self.pending_rollout or self.collect_rollout(log=True)
+        self.pending_rollout = None
+        self.iteration_result = qsci_result
         log_inputs = [
             {"result": qsci_result, "prefix": "GQE-optimized"},
             {"result": self.best_sample, "prefix": "GQE-optimized(best_so_far)"},
@@ -61,6 +73,16 @@ class TrainPipeline(pl.LightningModule):
         super().on_train_epoch_start()
     
     def on_train_epoch_end(self):
+        if self.reproduction:
+            write_iteration_metrics(
+                self.config.output, self.current_epoch + 1, self.config, self.iteration_result,
+                {
+                    "circuit": self.best_sample,
+                    "local": self.best_local_refined,
+                    "global": self.best_global_refined,
+                },
+                self.metric_logger.reference_energies["R-CASCI"],
+            )
         super().on_train_epoch_end()
 
     def collect_rollout(self, log=False):
@@ -150,6 +172,12 @@ class TrainPipeline(pl.LightningModule):
         return {"optimizer": optimizer}
 
     def on_save_checkpoint(self, checkpoint):
+        if isinstance(self.model, RotaryTransformerPolicy) and self.factory.pool_spec is not None:
+            checkpoint["active_space_transfer"] = {
+                "architecture": self.model.transfer_architecture(),
+                "operator_pool": self.factory.pool_spec,
+                "origin": self.transfer_origin,
+            }
         scistate = self.qsci_pipeline.global_refined_scistates
         scistate_data = {
             "coeffs": np.asarray(scistate),
@@ -158,6 +186,8 @@ class TrainPipeline(pl.LightningModule):
         checkpoint["extra_info"] = {
             "inverse_temperature": self.scheduler.get_inverse_temperature(),
             "best_sample": self.best_sample,
+            "best_local_refined": self.best_local_refined,
+            "best_global_refined": self.best_global_refined,
             "global_refined_scistates": scistate_data,
         }
         self.buffer.save(f"{self.config.output}/buffer.pkl")
@@ -170,9 +200,12 @@ class TrainPipeline(pl.LightningModule):
             self.best_sample = extra_info["best_sample"]
         if "best_local_refined" in extra_info:
             self.best_local_refined = extra_info["best_local_refined"]
+        if "best_global_refined" in extra_info:
+            self.best_global_refined = extra_info["best_global_refined"]
         if "global_refined_scistates" in extra_info:
             data = extra_info["global_refined_scistates"]
-            self.qsci_pipeline.global_refined_scistates = as_scivector(data["coeffs"], data["strs"])
+            if data["strs"] is not None:
+                self.qsci_pipeline.global_refined_scistates = as_scivector(data["coeffs"], data["strs"])
         self.buffer.load(f"{self.config.output}/buffer.pkl")
 
     def set_seed(self, seed: int):

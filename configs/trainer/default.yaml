@@ -7,6 +7,7 @@ warmup_size: 10
 buffer_size: 10      # buffer size should be equal to num_samples for online training
 load_checkpoint: true
 checkpoint_every_n_iters: 10
+precision: 16-mixed
 optimizer: 
   lr: 5e-6
   cls: AdamW
@@ -15,6 +16,7 @@ loss:
   type: "grpo"
   clip_grpo_low: 0.2
   clip_grpo_high: 0.28
+  nll_topk: 3  # Set to 1 for the original best-circuit NLL.
 temperature_scheduler:
   _target_: gqe_qsci.gqe.scheduler.VarBasedScheduler
   initial: 0.5

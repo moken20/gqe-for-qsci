@@ -1,0 +1,10 @@
+_target_: gqe_qsci.molecule.PySCFMolecule
+geometry:
+  type: linear_chain
+  atoms: [H, H, H, H, H, H, H, H, H, H]
+  bond_length: 1.5
+basis: sto-6g
+nelecas: 10
+norbcas: 10
+spin: 0
+charge: 0

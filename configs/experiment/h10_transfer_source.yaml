@@ -1,0 +1,15 @@
+# @package _global_
+defaults:
+  - override /model: rotary_transformer
+  - override /molecule: h10_pyramid
+
+molecule:
+  norbcas: 8
+ngates: 150
+qsci:
+  max_dim: 693
+trainer:
+  max_iters: 50
+reproduction:
+  enabled: true
+  expected_pool_size: 428

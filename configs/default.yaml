@@ -19,6 +19,17 @@ reference_keys: ["R-CASCI", "R-CCSD"]
 sampler:
   mpi: false
   shots: 100_000
+  target: null
+
+transfer:
+  source_checkpoint: null
+  reuse_weights: true
+  initialization: new_virtual_orbital_matching
+  orbital_energy_scale: 1.0
+
+reproduction:
+  enabled: false
+  expected_pool_size: null
 
 operator_pool:
   spec: "pauli_evolution" # or "excitation"
@@ -38,5 +49,6 @@ defaults:
   - molecule: n2
   - trainer: default
   - _self_
+  - experiment: null
 
 vocab_size: 0 # Dummy, will be overwritten in factory.py

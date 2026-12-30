@@ -4,12 +4,13 @@ import functools
 import torch
 import hydra, wandb
 from omegaconf import DictConfig, OmegaConf
-from pytorch_lightning import Trainer
+from pytorch_lightning import Trainer, seed_everything
 from pytorch_lightning.loggers import WandbLogger
 from pytorch_lightning.callbacks import ModelCheckpoint
 
 from gqe_qsci.train_pipeline import TrainPipeline
 from gqe_qsci.factory import Factory
+from gqe_qsci.gqe.transfer import initialize_transferred_policy
 
 torch.load = functools.partial(torch.load, weights_only=False)
 
@@ -72,9 +73,52 @@ def setup_logger(cfg):
 
 
 def train(cfg):
+    seed_everything(cfg.trainer.seed)
+    resume_path = get_checkpoint_path(cfg)
+    transfer = cfg.get("transfer")
+    source_path = transfer.source_checkpoint if transfer else None
+    requested_transfer = (
+        {
+            "checkpoint": hydra.utils.to_absolute_path(source_path),
+            "initialization": transfer.initialization if transfer.reuse_weights else None,
+            "orbital_energy_scale": transfer.orbital_energy_scale if transfer.reuse_weights else None,
+        }
+        if source_path else None
+    )
+    source_checkpoint = None
+    source_metadata = None
+    resume_metadata = {}
+    if resume_path:
+        resume_metadata = torch.load(resume_path, map_location="cpu").get("active_space_transfer", {})
+        if requested_transfer is not None and requested_transfer != resume_metadata.get("origin"):
+            raise ValueError("Existing checkpoint uses a different initialization; use a different exp_tag")
+    elif source_path:
+        source_checkpoint = torch.load(requested_transfer["checkpoint"], map_location="cpu")
+        source_metadata = source_checkpoint.get("active_space_transfer")
+        if not source_metadata:
+            raise ValueError("Source checkpoint must contain a rotary policy and its Pauli pool specification")
+    factory = Factory(
+        source_pool_spec=source_metadata["operator_pool"] if source_metadata else None,
+        resume_pool_spec=resume_metadata.get("operator_pool"),
+    )
+    training = TrainPipeline(factory, cfg)
+    training.transfer_origin = resume_metadata.get("origin") if resume_path else requested_transfer
+    if source_metadata is not None and transfer.reuse_weights:
+        molecule = factory.molecule
+        fallback_count = initialize_transferred_policy(
+            training.model, source_checkpoint, factory.pool_spec, molecule.hf.mo_energy[molecule.active_indices],
+            initialization=transfer.initialization, seed=cfg.trainer.seed,
+            orbital_energy_scale=transfer.orbital_energy_scale,
+        )
+        print(f"Transfer initialized with {transfer.initialization}; random fallbacks: {fallback_count}")
+    del source_checkpoint
+    if resume_metadata and (
+        not hasattr(training.model, "transfer_architecture")
+        or training.model.transfer_architecture() != resume_metadata["architecture"]
+    ):
+        raise ValueError("Policy architecture differs from the resume checkpoint")
     callbacks = setup_callbacks(cfg)
     logger = setup_logger(cfg)
-    training = TrainPipeline(Factory(), cfg)
     training.set_seed(cfg.trainer.seed)
     trainer = Trainer(
         logger=logger if logger is not None else False,
@@ -82,11 +126,11 @@ def train(cfg):
         max_epochs=cfg.trainer.max_iters,
         deterministic=True, 
         reload_dataloaders_every_n_epochs=1,
-        precision="16-mixed",
+        precision=cfg.trainer.get("precision", "16-mixed"),
         devices=1,
         log_every_n_steps=10
     )
-    trainer.fit(training, ckpt_path=get_checkpoint_path(cfg))
+    trainer.fit(training, ckpt_path=resume_path)
 
 @hydra.main(version_base="1.3", config_path="configs", config_name="default")
 def main(cfg: DictConfig) -> None:

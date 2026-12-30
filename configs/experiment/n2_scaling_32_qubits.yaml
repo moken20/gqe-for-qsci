@@ -1,0 +1,11 @@
+# @package _global_
+molecule:
+  basis: 6-31g
+  norbcas: 16
+  geometry:
+    bond_length: 1.8
+ngates: 800
+qsci:
+  max_dim: null
+reproduction:
+  enabled: true

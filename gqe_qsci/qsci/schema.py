@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
 
 @dataclass(frozen=True, slots=True)
@@ -10,6 +10,14 @@ class QSCISampleResult:
     subspace_dim: int
     cx_count: int | None
     total_gates: int | None
+    rotation_count: int | None = None
+
+    def __setstate__(self, state):
+        state_fields = fields(self)
+        for field, value in zip(state_fields, state):
+            object.__setattr__(self, field.name, value)
+        for field in state_fields[len(state):]:
+            object.__setattr__(self, field.name, field.default)
 
 
 @dataclass(frozen=True, slots=True)

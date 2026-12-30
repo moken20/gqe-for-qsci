@@ -1,0 +1,9 @@
+# @package _global_
+defaults:
+  - override /molecule: h10_pyramid
+
+ngates: 600
+qsci:
+  max_dim: null
+reproduction:
+  enabled: true

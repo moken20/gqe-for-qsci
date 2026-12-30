@@ -1,9 +1,11 @@
-from typing import Sequence
+from typing import TYPE_CHECKING, Sequence
 
 import numpy as np
-from cudaq import SampleResult
   
 from gqe_qsci.qsci.determinant import Determinant
+
+if TYPE_CHECKING:
+    from cudaq import SampleResult
 
 
 class DeterminantSubspace:
@@ -19,7 +21,7 @@ class DeterminantSubspace:
         return len(self.determinants)
     
     @classmethod
-    def from_cudaq_sample_result(cls, sample_result: SampleResult) -> "DeterminantSubspace":
+    def from_cudaq_sample_result(cls, sample_result: "SampleResult") -> "DeterminantSubspace":
         sorted_by_count = sorted(sample_result.items(), key=lambda x: x[1], reverse=True)
         determinants = []
         for det, _ in sorted_by_count:
