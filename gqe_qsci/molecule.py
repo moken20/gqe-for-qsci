@@ -27,7 +27,7 @@ class PySCFMolecule:
     self.spin = spin
 
     self.mol = gto.M(atom=self.geometry, basis=basis, charge=charge, spin=spin, unit='Angstrom')
-    self.hf = scf.RHF(self.mol).run() if spin == 0 else scf.ROHF(self.mol).run()
+    self.hf = self._run_mean_field()
     self.mc = mcscf.CASCI(self.hf, self.norb, self.nelec)
 
     self.active_indices = self._get_active_indices()
@@ -37,8 +37,29 @@ class PySCFMolecule:
     self._cache_dir = Path(".cache") / "pyscf"
     self._cache_dir.mkdir(parents=True, exist_ok=True)
 
+  def _run_mean_field(self):
+    if self.spin != 0:
+      return scf.ROHF(self.mol).run()
+
+    hf = scf.RHF(self.mol).run()
+    for _ in range(50):
+      orbitals, _, stable, _ = hf.stability(return_status=True)
+      if hf.converged and stable:
+        return hf
+      hf.kernel(dm0=hf.make_rdm1(orbitals, hf.mo_occ))
+    _, _, stable, _ = hf.stability(return_status=True)
+    if hf.converged and stable:
+      return hf
+    raise RuntimeError("RHF did not converge to an internally stable solution after 50 retries.")
+
   def _build_cache_key(self, mol_key, nelecas, norbcas):
-    payload = {"mol_key": mol_key, "nelecas": nelecas, "norbcas": norbcas}
+    payload = {
+      "mol_key": mol_key,
+      "nelecas": nelecas,
+      "norbcas": norbcas,
+      "mo_coeff": hashlib.sha256(self.hf.mo_coeff.tobytes()).hexdigest(),
+      "mo_occ": self.hf.mo_occ.tolist(),
+    }
     payload_json = json.dumps(payload, sort_keys=True, default=str)
     return hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
 
