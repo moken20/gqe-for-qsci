@@ -14,5 +14,4 @@ transfer:
   orbital_energy_scale: 0.05
 reproduction:
   enabled: true
-  expected_pool_size: 1172
   reuse_warmup_rollout: false

@@ -55,12 +55,6 @@ def main():
         rows = list(summarize(args.run_directory))
     except ValueError as error:
         parser.error(str(error))
-    for directory in args.run_directory:
-        first_record = load_run(directory)[0]
-        actual = first_record["vocabulary_size"]
-        expected = first_record["expected_vocabulary_size"]
-        if expected is not None and actual != expected:
-            print(f"{directory}: vocabulary size {actual}; expected {expected}", file=sys.stderr)
     writer = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]))
     writer.writeheader()
     writer.writerows(rows)

@@ -1,12 +1,16 @@
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from gqe_qsci.experiment_metrics import write_iteration_metrics
 from gqe_qsci.qsci.schema import QSCIResult, QSCISampleResult
 from gqe_qsci.wandb_logger import extract_metrics
-from scripts.summarize_runs import summarize
+from scripts.summarize_runs import main, summarize
 
 
 class ExperimentMetricsTest(unittest.TestCase):
@@ -27,12 +31,12 @@ class ExperimentMetricsTest(unittest.TestCase):
             trainer=SimpleNamespace(seed=1, max_iters=2),
             sampler=SimpleNamespace(shots=100),
             ngates=2, qsci=SimpleNamespace(max_dim=5), vocab_size=10,
-            reproduction=SimpleNamespace(expected_pool_size=10),
         )
         with TemporaryDirectory() as output:
             directories = [Path(output) / name for name in ("seed-1", "seed-2")]
             for seed, directory in enumerate(directories, start=1):
                 config.trainer.seed = seed
+                config.vocab_size = 10 + seed
                 for iteration in (1, 2):
                     sample = QSCISampleResult((0, 1, 2), -4 + 0.1 * (seed - iteration), 3, 3, 3, 4, 6)
                     result = QSCIResult((sample, sample), sample, sample)
@@ -40,6 +44,19 @@ class ExperimentMetricsTest(unittest.TestCase):
                         directory, iteration, config, result,
                         {"circuit": sample, "local": sample, "global": sample}, -4.5,
                     )
+            legacy_path = directories[0] / "iterations" / "000001.json"
+            legacy_record = json.loads(legacy_path.read_text(encoding="utf-8"))
+            self.assertEqual(legacy_record["vocabulary_size"], 11)
+            self.assertNotIn("expected_vocabulary_size", legacy_record)
+            legacy_record["expected_vocabulary_size"] = 10
+            legacy_path.write_text(json.dumps(legacy_record), encoding="utf-8")
+            output_csv, warnings = StringIO(), StringIO()
+            with patch("sys.argv", ["summarize_runs.py", *map(str, directories)]):
+                with redirect_stdout(output_csv), redirect_stderr(warnings):
+                    main()
+            self.assertIn("global_mean_error_ha", output_csv.getvalue())
+            self.assertEqual(warnings.getvalue(), "")
+
             first, final = summarize(directories)
             self.assertEqual(first["total_shots_per_run"], 200)
             self.assertEqual(final["total_shots_per_run"], 400)

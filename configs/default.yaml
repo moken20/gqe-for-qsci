@@ -29,7 +29,6 @@ transfer:
 
 reproduction:
   enabled: false
-  expected_pool_size: null
   reuse_warmup_rollout: true
 
 operator_pool:

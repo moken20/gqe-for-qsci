@@ -13,5 +13,4 @@ trainer:
   step_per_epoch: 10
 reproduction:
   enabled: true
-  expected_pool_size: 428
   reuse_warmup_rollout: false

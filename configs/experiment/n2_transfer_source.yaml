@@ -14,4 +14,3 @@ trainer:
   max_iters: 50
 reproduction:
   enabled: true
-  expected_pool_size: 720

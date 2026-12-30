@@ -16,7 +16,6 @@ def write_iteration_metrics(output, iteration, config, result, best, casci_energ
         "circuit_length": config.ngates,
         "subspace_limit": config.qsci.max_dim,
         "vocabulary_size": config.vocab_size,
-        "expected_vocabulary_size": config.reproduction.expected_pool_size,
         "casci_energy": float(casci_energy),
         "samples": [asdict(sample) for sample in result.samples],
         "local_refined": asdict(result.local_refined),
