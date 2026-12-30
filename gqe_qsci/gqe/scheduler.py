@@ -17,6 +17,14 @@ class TemperatureScheduler(ABC):
     which affects the exploration vs exploitation trade-off in operator selection.
     """
 
+    current_temperature: float
+
+    def state_dict(self):
+        return {"inverse_temperature": self.get_inverse_temperature()}
+
+    def load_state_dict(self, state):
+        self.current_temperature = state["inverse_temperature"]
+
     @abstractmethod
     def get_inverse_temperature(self):
         """Get current inverse temperature value.
@@ -85,6 +93,13 @@ class CosineScheduler(TemperatureScheduler):
         self.frequency = frequency
         self.current_iter = 0
         self.current_temperature = (maximum + minimum) / 2
+
+    def state_dict(self):
+        return {**super().state_dict(), "iteration": self.current_iter}
+
+    def load_state_dict(self, state):
+        super().load_state_dict(state)
+        self.current_iter = state.get("iteration", 0)
 
     def get_inverse_temperature(self):
         """Get current inverse temperature value.

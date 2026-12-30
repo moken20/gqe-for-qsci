@@ -24,6 +24,18 @@ class SmallConfig(GPT2Config):
 
 
 class CausalLanguageModelPolicy:
+    @staticmethod
+    def _scale_policy_logits(logits, inverse_temperature):
+        if logits.dtype in (torch.float16, torch.bfloat16):
+            logits = logits.float()
+        if torch.is_tensor(inverse_temperature):
+            inverse_temperature = inverse_temperature.to(logits)
+            if inverse_temperature.ndim != 0:
+                if inverse_temperature.shape != (logits.shape[0],):
+                    raise ValueError("Expected one inverse temperature per sequence")
+                inverse_temperature = inverse_temperature.reshape(-1, *([1] * (logits.ndim - 1)))
+        return -inverse_temperature * logits
+
     def log_prob(self, indices, temperature, return_entropy=False):
         """
         Compute next-token log-probabilities (and optionally entropies) under the same
@@ -31,6 +43,7 @@ class CausalLanguageModelPolicy:
 
         Args:
           indices: (B, L) token ids
+          temperature: scalar inverse temperature or one inverse temperature per sequence, shape (B,)
           return_entropy: bool, optional, default=False
 
         Returns:
@@ -53,7 +66,7 @@ class CausalLanguageModelPolicy:
                 repetition_penalty=float(self.repetition_penalty),
             )
 
-        log_probs = F.log_softmax(-temperature * logits, dim=-1)                  # (B, L-1, V)
+        log_probs = F.log_softmax(self._scale_policy_logits(logits, temperature), dim=-1)
         token_logp = torch.gather(log_probs, 2, labels.unsqueeze(-1)).squeeze(-1) # (B, L-1)
         if return_entropy:
             entropy = -(log_probs.exp() * log_probs).sum(dim=-1)                  # (B, L-1)
@@ -83,7 +96,7 @@ class CausalLanguageModelPolicy:
                 input_ids=idx,
                 repetition_penalty=float(self.repetition_penalty),
             )
-        probs = Categorical(logits=-temperature * logits)
+        probs = Categorical(logits=self._scale_policy_logits(logits, temperature))
         next_token = probs.sample()
         return next_token
 

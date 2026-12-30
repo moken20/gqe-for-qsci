@@ -169,6 +169,11 @@ To resume:
 - Run with the same `exp_tag` (i.e., the same `output` directory)
 - Keep `trainer.load_checkpoint=true` (default)
 
+Replay samples saved without an inverse temperature are discarded on resume
+and replaced by fresh rollouts. If RHF stabilization changes the orbital basis,
+regenerate the source checkpoint before transferring; an existing vocabulary
+may no longer match the new orbitals.
+
 Example (pin `exp_tag` for easy resuming):
 
 ```bash

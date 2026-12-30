@@ -86,6 +86,7 @@ class TrainPipeline(pl.LightningModule):
         super().on_train_epoch_end()
 
     def collect_rollout(self, log=False):
+        inverse_temperature = self.scheduler.get_inverse_temperature()
         state = {
             "idx": torch.zeros(
                 (self.config.trainer.num_samples, 1),
@@ -95,23 +96,20 @@ class TrainPipeline(pl.LightningModule):
         }
         with torch.no_grad():
             for _ in range(self.ngates):
-                next_tokens = self.model.act(
-                    state, self.scheduler.get_inverse_temperature()
-                )
+                next_tokens = self.model.act(state, inverse_temperature)
                 state = self.update_state(state, next_tokens)
 
             qsci_result = self.qsci_pipeline.process(state)
             energies = torch.tensor(qsci_result.energies, device=self.device)
             
             # log-probs under the behavior policy at rollout time
-            old_log_probs = self.model.log_prob(
-                state["idx"], self.scheduler.get_inverse_temperature()
-            )
+            old_log_probs = self.model.log_prob(state["idx"], inverse_temperature)
             for seq, energy, olp in zip(state["idx"], energies, old_log_probs):
                 self.buffer.push(
                     seq.detach().cpu(),
                     energy.detach().cpu(),
                     olp.detach().cpu(),
+                    inverse_temperature,
                 )
             if self.best_sample is None or energies.min() < self.best_sample.energy:
                 self.best_sample = qsci_result.best_sample
@@ -128,7 +126,8 @@ class TrainPipeline(pl.LightningModule):
         for k, v in batch.items():
             if torch.is_tensor(v):
                 batch[k] = v.to(self.device)
-        full_log_probs = self.model.log_prob(batch["idx"], self.scheduler.get_inverse_temperature())
+        inverse_temperatures = batch["inverse_temperature"]
+        full_log_probs = self.model.log_prob(batch["idx"], inverse_temperatures)
         gate_seqs = batch["idx"][:, 1:]
         energies = batch["energy"]
         context = {
@@ -140,7 +139,7 @@ class TrainPipeline(pl.LightningModule):
         self.log("trainer/loss", loss, on_step=True, on_epoch=True, prog_bar=False, logger=True)
         self.log(
             "trainer/inv temperature",
-            self.scheduler.get_inverse_temperature(),
+            inverse_temperatures.float().mean(),
             on_step=False,
             on_epoch=True,
             prog_bar=False,
@@ -185,6 +184,7 @@ class TrainPipeline(pl.LightningModule):
         }
         checkpoint["extra_info"] = {
             "inverse_temperature": self.scheduler.get_inverse_temperature(),
+            "temperature_scheduler": self.scheduler.state_dict(),
             "best_sample": self.best_sample,
             "best_local_refined": self.best_local_refined,
             "best_global_refined": self.best_global_refined,
@@ -194,8 +194,10 @@ class TrainPipeline(pl.LightningModule):
 
     def on_load_checkpoint(self, checkpoint):
         extra_info = checkpoint.get("extra_info", {})
-        if "inverse_temperature" in extra_info:
-            self.scheduler.current = extra_info["inverse_temperature"]
+        if "temperature_scheduler" in extra_info:
+            self.scheduler.load_state_dict(extra_info["temperature_scheduler"])
+        elif "inverse_temperature" in extra_info:
+            self.scheduler.load_state_dict({"inverse_temperature": extra_info["inverse_temperature"]})
         if "best_sample" in extra_info:
             self.best_sample = extra_info["best_sample"]
         if "best_local_refined" in extra_info:
