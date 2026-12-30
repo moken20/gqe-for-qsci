@@ -1,0 +1,7 @@
+# @package _global_
+defaults:
+  - h10_transfer_target
+  - _self_
+
+transfer:
+  reuse_weights: false

@@ -38,7 +38,7 @@ python train.py experiment=h10_transfer_target exp_tag=h10-transfer sampler.targ
 ```
 
 - Requires the same molecule, basis, electron count and pool settings. Closed-shell RHF source orbitals must match the target prefix in order, phase and coefficients.
-
+- Scratch baseline: `python train.py experiment=h10_from_scratch sampler.target=nvidia`. Pass the same `transfer.source_checkpoint` as above to match the transfer vocabulary without reusing weights.
 
 ## Checkpoints and W&B
 Outputs: `outputs/${project.name}/${exp_tag}` (`models/last.ckpt`, `buffer.pkl`, `run_id`).
