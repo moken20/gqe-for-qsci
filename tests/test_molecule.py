@@ -16,8 +16,8 @@ class MeanFieldTest(unittest.TestCase):
         settings = dict(geometry=geometry, basis="6-31g", nelecas=10, norbcas=10, spin=0, charge=0)
 
         with TemporaryDirectory() as temp_dir, patch("gqe_qsci.molecule.Path", return_value=Path(temp_dir)):
-            unchecked = PySCFMolecule(**settings, rhf_stability=False)
-            stabilized = PySCFMolecule(**settings)
+            unchecked = PySCFMolecule(**settings)
+            stabilized = PySCFMolecule(**settings, rhf_stability=True)
 
         self.assertFalse(unchecked.hf.stability(return_status=True)[2])
         self.assertTrue(stabilized.hf.converged)

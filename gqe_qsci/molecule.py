@@ -17,7 +17,7 @@ class Hamiltonian:
 class PySCFMolecule:
   def __init__(
     self, geometry, basis, nelecas, norbcas, spin, charge,
-    num_threads: int | None = 1, rhf_stability: bool = True,
+    num_threads: int | None = 1, rhf_stability: bool = False,
   ):
     lib.num_threads(num_threads)
     self.geometry = self._build_geometry(geometry)

@@ -1,0 +1,23 @@
+# @package _global_
+defaults:
+  - override /molecule: n2
+  - override /model: gpt2
+
+ngates: 140
+sampler:
+  target: nvidia
+  shots: 100_000
+trainer:
+  seed: 31
+  max_iters: 100
+  num_samples: 10
+  load_checkpoint: false
+  loss:
+    type: grpo
+    clip_grpo_low: 0.2
+    clip_grpo_high: 0.28
+    nll_topk: 3
+qsci:
+  max_dim: 612
+reproduction:
+  enabled: true

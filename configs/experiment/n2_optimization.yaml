@@ -1,7 +1,5 @@
 # @package _global_
 ngates: 10
-molecule:
-  rhf_stability: false
 sampler:
   target: nvidia
   shots: 100_000

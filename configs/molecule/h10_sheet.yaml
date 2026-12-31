@@ -17,3 +17,4 @@ nelecas: 10
 norbcas: 10
 spin: 0
 charge: 0
+rhf_stability: true
