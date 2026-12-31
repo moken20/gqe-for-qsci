@@ -8,11 +8,9 @@ GQE-QSCI for molecular Hamiltonians. Train with `train.py` (Hydra); sample circu
 ## Setup
 Python 3.11+. The recommended Docker image is based on `python:3.11.18-slim-bookworm`.
 
-**NVIDIA GPU** (Linux with GPU access in Docker):
+**NVIDIA GPU** (Linux x86_64 with GPU access in Docker):
 ```bash
-docker build -f dockerfile \
-  --build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128 \
-  -t gqe_qsci .
+docker build -f dockerfile -t gqe_qsci .
 docker run --rm --gpus all gqe_qsci python3 scripts/check_gpu.py
 docker run -it --rm --gpus all -v "$PWD:/workspace" -w /workspace gqe_qsci
 ```
