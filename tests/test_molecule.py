@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
-from pyscf import fci, scf
+from pyscf import fci
 
 from gqe_qsci.molecule import PySCFMolecule
 
@@ -16,8 +16,7 @@ class MeanFieldTest(unittest.TestCase):
         settings = dict(geometry=geometry, basis="6-31g", nelecas=10, norbcas=10, spin=0, charge=0)
 
         with TemporaryDirectory() as temp_dir, patch("gqe_qsci.molecule.Path", return_value=Path(temp_dir)):
-            with patch.object(PySCFMolecule, "_run_mean_field", lambda molecule: scf.RHF(molecule.mol).run()):
-                unchecked = PySCFMolecule(**settings)
+            unchecked = PySCFMolecule(**settings, rhf_stability=False)
             stabilized = PySCFMolecule(**settings)
 
         self.assertFalse(unchecked.hf.stability(return_status=True)[2])

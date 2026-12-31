@@ -15,7 +15,10 @@ class Hamiltonian:
 
 
 class PySCFMolecule:
-  def __init__(self, geometry, basis, nelecas, norbcas, spin, charge, num_threads: int | None = 1):
+  def __init__(
+    self, geometry, basis, nelecas, norbcas, spin, charge,
+    num_threads: int | None = 1, rhf_stability: bool = True,
+  ):
     lib.num_threads(num_threads)
     self.geometry = self._build_geometry(geometry)
     self.basis = basis
@@ -25,6 +28,7 @@ class PySCFMolecule:
     self.nelec = (nalpha, nbeta)
     self.norb = norbcas
     self.spin = spin
+    self.rhf_stability = rhf_stability
 
     self.mol = gto.M(atom=self.geometry, basis=basis, charge=charge, spin=spin, unit='Angstrom')
     self.hf = self._run_mean_field()
@@ -42,6 +46,8 @@ class PySCFMolecule:
       return scf.ROHF(self.mol).run()
 
     hf = scf.RHF(self.mol).run()
+    if not self.rhf_stability:
+      return hf
     for _ in range(50):
       orbitals, _, stable, _ = hf.stability(return_status=True)
       if hf.converged and stable:
