@@ -11,7 +11,6 @@ from gqe_qsci.gqe.pool_spec import token_key
 class Excitation:
     occupied: tuple[int, ...]
     virtual: tuple[int, ...]
-    spin_pattern: tuple[int, ...]
 
     @classmethod
     def from_token(cls, token, occupied_orbitals):
@@ -22,7 +21,7 @@ class Excitation:
         virtual = tuple(sorted(index for index in indices if index // 2 >= occupied_orbitals))
         if len(occupied) != len(virtual) or len(occupied) not in (1, 2):
             raise ValueError(f"Expected a single or double excitation, got {indices}")
-        return cls(occupied, virtual, tuple(index % 2 for index in indices))
+        return cls(occupied, virtual)
 
 
 def new_virtual_orbital_weights(target, candidates, occupied_orbitals, source_orbitals, energies, energy_scale):
@@ -60,10 +59,11 @@ def _rescale_to_norm(embedding, target_norm):
     return embedding if norm < 1e-12 else embedding * (float(target_norm) / norm)
 
 
-def _initialize_t2(source_embeddings, source_tokens, new_tokens, candidates, energies,
-                   occupied_orbitals, source_orbitals, energy_scale):
-    # Match the original T2 surgery: compute in float32 even for checkpoints
-    # stored in another dtype. Vocabulary row zero is the identity.
+def _initialize_with_virtual_orbital_matching(
+    source_embeddings, source_tokens, new_tokens, candidates, energies,
+    occupied_orbitals, source_orbitals, energy_scale,
+):
+    # Compute in float32 regardless of checkpoint dtype. Row zero is the identity.
     embeddings = source_embeddings.float()
     excitation_rows = embeddings[1:] if len(source_tokens) > 1 else embeddings
     fallback = _rescale_to_norm(excitation_rows.mean(dim=0), excitation_rows.norm(dim=1).mean())
@@ -88,26 +88,11 @@ def _initialize_t2(source_embeddings, source_tokens, new_tokens, candidates, ene
     return torch.stack(rows), fallback_count
 
 
-def ranked_excitation_scores(target, candidates, energies, energy_scale):
-    scores = []
-    for token_id, source in candidates:
-        if source.spin_pattern != target.spin_pattern:
-            continue
-        occupied_overlap = len({index // 2 for index in source.occupied}
-                               & {index // 2 for index in target.occupied})
-        remaining = [index // 2 for index in source.virtual]
-        virtual_similarity = 0.0
-        for index in target.virtual:
-            orbital = index // 2
-            nearest = min(remaining, key=lambda old: abs(energies[orbital] - energies[old]))
-            remaining.remove(nearest)
-            virtual_similarity += exp(-abs(energies[orbital] - energies[nearest]) / energy_scale)
-        scores.append((token_id, occupied_overlap + virtual_similarity))
-    return sorted(scores, key=lambda candidate: -candidate[1])[:5]
-
-
 def resolve_orbital_energy_scale(initialization, orbital_energy_scale):
+    if initialization not in ("new_virtual_orbital_matching", "random"):
+        raise ValueError(f"Unknown transfer initialization: {initialization}")
     if orbital_energy_scale is None:
+        # Keep the existing default in checkpoint metadata for random initialization.
         return 0.05 if initialization == "new_virtual_orbital_matching" else 1.0
     return orbital_energy_scale
 
@@ -117,41 +102,24 @@ def initialize_new_embeddings(
     source_orbitals, *, initialization="new_virtual_orbital_matching", seed=0,
     orbital_energy_scale=None, random_std=0.02,
 ):
-    if initialization not in ("new_virtual_orbital_matching", "ranked_excitation_similarity", "random"):
-        raise ValueError(f"Unknown transfer initialization: {initialization}")
     orbital_energy_scale = resolve_orbital_energy_scale(initialization, orbital_energy_scale)
     if not isfinite(orbital_energy_scale) or orbital_energy_scale <= 0:
         raise ValueError("orbital_energy_scale must be positive and finite")
     if not new_tokens:
         return source_embeddings.new_empty((0, source_embeddings.shape[1])), 0
-    candidates = [
-        (token_id, Excitation.from_token(token, occupied_orbitals))
-        for token_id, token in enumerate(source_tokens) if token["excitation"] is not None
-    ] if initialization != "random" else []
     if initialization == "new_virtual_orbital_matching":
-        return _initialize_t2(
+        candidates = [
+            (token_id, Excitation.from_token(token, occupied_orbitals))
+            for token_id, token in enumerate(source_tokens) if token["excitation"] is not None
+        ]
+        return _initialize_with_virtual_orbital_matching(
             source_embeddings, source_tokens, new_tokens, candidates, energies,
             occupied_orbitals, source_orbitals, orbital_energy_scale,
         )
     generator = torch.Generator(device=source_embeddings.device).manual_seed(seed)
     rows = source_embeddings.new_empty((len(new_tokens), source_embeddings.shape[1]))
     rows.normal_(std=random_std, generator=generator)
-    if initialization == "random":
-        return rows, 0
-
-    fallback_count = 0
-    for row, token in enumerate(new_tokens):
-        target = Excitation.from_token(token, occupied_orbitals)
-        scores = ranked_excitation_scores(target, candidates, energies, orbital_energy_scale)
-        if scores:
-            ids, logits = zip(*scores)
-            weights = torch.as_tensor(logits, device=rows.device, dtype=torch.float64).softmax(dim=0)
-            rows[row] = (weights[:, None] * source_embeddings[list(ids)]).sum(dim=0).to(rows.dtype)
-        elif candidates:
-            rows[row] = source_embeddings[[token_id for token_id, _ in candidates]].mean(dim=0)
-        else:
-            fallback_count += 1
-    return rows, fallback_count
+    return rows, 0
 
 
 @torch.no_grad()

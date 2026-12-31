@@ -25,7 +25,8 @@ transfer:
   source_checkpoint: null
   reuse_weights: true
   initialization: new_virtual_orbital_matching
-  orbital_energy_scale: null  # Method default: T2 = 0.05 Ha, ranked similarity = 1.0 Ha.
+  # Default for new_virtual_orbital_matching: 0.05 Ha. Unused by random initialization.
+  orbital_energy_scale: null
 
 reproduction:
   enabled: false

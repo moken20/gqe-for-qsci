@@ -1,4 +1,3 @@
-import math
 from io import BytesIO
 import unittest
 
@@ -39,7 +38,7 @@ def policy_update(model, circuit_length):
 
 
 class TransferTest(unittest.TestCase):
-    def test_strict_matching_and_ranked_similarity(self):
+    def test_matching_excludes_different_occupied_orbitals(self):
         source = [token(), token(0, 6, 2, 8), token(0, 6, 2, 10), token(0, 6, 4, 10)]
         target = [token(0, 6, 2, 12)]
         energies = [-5, -4, -3, 0, 0.1, 0.3, 0.4]
@@ -51,12 +50,12 @@ class TransferTest(unittest.TestCase):
         torch.testing.assert_close(strict[0, 1:3], expected)
         self.assertEqual(strict[0, 3].item(), 0)
 
-        ranked, fallback = initialize_new_embeddings(
-            vocabulary_rows, source, target, initialization="ranked_excitation_similarity", **options
-        )
-        self.assertEqual(fallback, 0)
-        scores = torch.tensor([3 + math.exp(-1.5), 3 + math.exp(-0.5), 2 + math.exp(-0.5)], dtype=torch.float64)
-        torch.testing.assert_close(ranked[0, 1:], scores.softmax(dim=0))
+    def test_unknown_initialization_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Unknown transfer initialization"):
+            initialize_new_embeddings(
+                torch.eye(1), [token()], [], energies=[], occupied_orbitals=0, source_orbitals=0,
+                initialization="unsupported_method",
+            )
 
     def test_replaces_two_virtuals_without_crossing_spin(self):
         source = [token(), token(0, 6, 3, 9), token(0, 8, 3, 7)]
@@ -68,7 +67,7 @@ class TransferTest(unittest.TestCase):
         self.assertEqual(fallback, 0)
         torch.testing.assert_close(rows[0, 1:], rescaled_weight_vector([-1.0, -2.0]))
 
-    def test_t2_fallback_is_rescaled_source_mean_and_random_is_seeded(self):
+    def test_matching_fallback_is_rescaled_source_mean_and_random_is_seeded(self):
         source = [token(), token(0, 6), token(2, 6)]
         target = [token(4, 8), token(0, 6), token()]
         options = dict(energies=[-2, -1, 0, 1, 2], occupied_orbitals=3, source_orbitals=4, seed=7)
@@ -82,7 +81,7 @@ class TransferTest(unittest.TestCase):
         torch.testing.assert_close(random, random_again)
         self.assertFalse(torch.equal(strict, random))
 
-    def test_t2_default_scale_parameter_filter_and_weighted_norm(self):
+    def test_matching_default_scale_parameter_filter_and_weighted_norm(self):
         source = [token(), token(0, 4), token(0, 6), token(0, 6, parameter=0.1)]
         target = [token(0, 8)]
         embeddings = torch.diag(torch.tensor([99.0, 2.0, 4.0, 12.0]))
@@ -96,7 +95,7 @@ class TransferTest(unittest.TestCase):
         norm = weights @ torch.tensor([2.0, 4.0])
         torch.testing.assert_close(rows[0], mean * (norm / mean.norm()))
 
-    def test_t2_preserves_distinct_spatial_orbital_count(self):
+    def test_matching_preserves_distinct_spatial_orbital_count(self):
         source = [token(), token(0, 4, 1, 5), token(0, 4, 1, 7)]
         target = [token(0, 8, 1, 9), token(0, 8, 1, 11)]
         embeddings = torch.eye(3)
@@ -125,7 +124,7 @@ class TransferTest(unittest.TestCase):
         buffer.seek(0)
         checkpoint = torch.load(buffer, weights_only=True)
         inputs = torch.tensor([[0, 1, 0]])
-        for method in ("new_virtual_orbital_matching", "ranked_excitation_similarity", "random"):
+        for method in ("new_virtual_orbital_matching", "random"):
             with self.subTest(method=method):
                 initialize_transferred_policy(
                     target, checkpoint,

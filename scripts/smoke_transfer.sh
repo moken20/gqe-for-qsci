@@ -20,7 +20,7 @@ python3 train.py "${common[@]}" ngates=4 molecule.norbcas=3 \
     "transfer.source_checkpoint=$source_checkpoint" transfer.reuse_weights=false \
     "output=$output_root/scratch" exp_tag=scratch
 
-for initialization in new_virtual_orbital_matching ranked_excitation_similarity random; do
+for initialization in new_virtual_orbital_matching random; do
     python3 train.py "${common[@]}" ngates=4 molecule.norbcas=3 \
         "transfer.source_checkpoint=$source_checkpoint" "transfer.initialization=$initialization" \
         "output=$output_root/$initialization" "exp_tag=$initialization"

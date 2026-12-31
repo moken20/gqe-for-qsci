@@ -6,8 +6,11 @@ defaults:
 ngates: 300
 qsci:
   max_dim: 11000
+sampler:
+  target: nvidia
 trainer:
-  max_iters: 300
+  seed: 32
+  max_iters: 100
   step_per_epoch: 10
 transfer:
   initialization: new_virtual_orbital_matching
